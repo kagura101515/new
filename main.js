@@ -253,7 +253,7 @@ function animate() {
 
     // 2枚目のメッシュのみ時間をかけて伸びる
     if (item.type === "growing") {
-      if (item.life < 180){
+      if (item.life <= 180){
       const progress = (180 - item.life) / 180; // 0.0 → 1.0 に増加
       item.mesh.scale.y = THREE.MathUtils.lerp(0.1, 1.5, progress); // Y軸（縦幅）を拡大
     };};
