@@ -29,10 +29,11 @@ const gunGeometry = new THREE.BoxGeometry(0.2, 0.2, 0.3);
 const gunMaterial = new THREE.MeshBasicMaterial({ color: 0xdc143c });
 const gunClone = []; // 弾を保管する配列
 const gunSpeed = 0.15;
-let gunReady = false;
-let gunTime = 60;
+let attackedReady = false;
+let attackedInterval = -1;
 
-// 弾危機（変数宣言に let を追加）
+
+// 弾危機
 const gunDangerGeometry = new THREE.RingGeometry(0, 12, 128);
 const gunDangerMaterial = new THREE.MeshBasicMaterial({
   color: 0xdc143c,
@@ -42,7 +43,7 @@ const gunDangerMaterial = new THREE.MeshBasicMaterial({
 });
 let gunDangerClones = [];
 
-// 弾危機2（変数宣言に let を追加）
+// 弾危機2
 const gunDanger2Geometry = new THREE.RingGeometry(0, 12, 128);
 const gunDanger2Material = new THREE.MeshBasicMaterial({
   color: 0xdc143c,
@@ -52,7 +53,7 @@ const gunDanger2Material = new THREE.MeshBasicMaterial({
 });
 let gunDanger2Clones = [];
 
-// 修正点1: planeGometry -> PlaneGeometry に修正 & let を追加
+// 帯状危険エリアの設定
 const planeDangerGeometry = new THREE.PlaneGeometry(2, 5);
 const planeDangerMaterial = new THREE.MeshBasicMaterial({
   color: 0xdc143c,
@@ -75,8 +76,8 @@ const keysPressed = {};
 
 document.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
-  keysPressed[key] = true;});
-
+  keysPressed[key] = true;
+}); // 修正: keydownの閉じカッコを補正
 
 document.addEventListener("keyup", (event) => {
   keysPressed[event.key.toLowerCase()] = false;
@@ -128,24 +129,52 @@ function spawnBullet() {
   }
 }
 
+// 帯状危険エリア 生成 (プレイヤー直下から90度間隔で4つ ＋ 2枚目が伸びて色を濃くする)
 function spawnPlaneDanger() {
-  for (let planeCloneCount = 4; planeCloneCount > 0; planeCloneCount--) {
-    const planeDanger = new THREE.Mesh(
+  const count = 4;
+  const radius = orbitRadius;
+
+  for (let i = 0; i < count; i++) {
+    // プレイヤーの位置(currentAngle)を基準に90度(PI / 2)刻みで展開
+    const angle = currentAngle + (i * Math.PI) / 2;
+
+    // --- 1枚目（ベースエリア：固定表示） ---
+    const planeDanger1 = new THREE.Mesh(
       planeDangerGeometry,
       planeDangerMaterial,
     );
-    planeDanger.position.x = 5 * Math.sin(Math.random() * Math.PI * 2);
-    planeDanger.position.z = 5 * Math.cos(Math.random() * Math.PI * 2);
-    planeDanger.lookAt(0,0,0);
-    planeDanger.rotation.x = THREE.MathUtils.degToRad(90);
-    scene.add(planeDanger);
-
-    
-    
+    planeDanger1.position.x = radius * Math.sin(angle);
+    planeDanger1.position.z = radius * Math.cos(angle);
+    planeDanger1.position.y = 0.1;
+    planeDanger1.lookAt(0, 0, 0);
+    planeDanger1.rotateX(THREE.MathUtils.degToRad(90));
+    scene.add(planeDanger1);
 
     planeDangerClones.push({
-      mesh: planeDanger,
+      mesh: planeDanger1,
       life: 180,
+      type: "base",
+    });
+
+    // --- 2枚目（重ねて中心へ伸びるアニメーション付きエリア） ---
+    const planeDanger2 = new THREE.Mesh(
+      planeDangerGeometry,
+      planeDangerMaterial,
+    );
+    planeDanger2.position.x = radius * Math.sin(angle);
+    planeDanger2.position.z = radius * Math.cos(angle);
+    planeDanger2.position.y = 0.12; // チラつき防止のため少し上に配置
+    planeDanger2.lookAt(0, 0, 0);
+    planeDanger2.rotateX(THREE.MathUtils.degToRad(90));
+
+    // 最初は縦幅(scale.y)を小さくしておく
+    planeDanger2.scale.y = 1;
+    scene.add(planeDanger2);
+
+    planeDangerClones.push({
+      mesh: planeDanger2,
+      life: 180,
+      type: "growing",
     });
   }
 }
@@ -155,6 +184,9 @@ function animate() {
   // 1. 移動操作（A/Dキー）
   if (keysPressed["a"]) angularVelocity -= acceleration;
   if (keysPressed["d"]) angularVelocity += acceleration;
+  if (keysPressed["i"]) spawnGunDanger();
+  if (keysPressed["u"]) spawnPlaneDanger();
+
 
   currentAngle += angularVelocity;
   angularVelocity *= friction;
@@ -204,39 +236,49 @@ function animate() {
   for (let i = gunClone.length - 1; i >= 0; i--) {
     const item = gunClone[i];
 
-    // 位置を更新
     item.mesh.position.add(item.velocity);
-
-    // 寿命を減らす
     item.life--;
 
-    // 寿命が0以下になったら削除
     if (item.life <= 0) {
-      scene.remove(item.mesh); // 画面から消す
-      item.mesh.geometry.dispose(); // メモリを解放
-      gunClone.splice(i, 1); // 配列から取り除く
+      scene.remove(item.mesh);
+      item.mesh.geometry.dispose();
+      gunClone.splice(i, 1);
     }
+  }
+
+  // 4. 帯状危険エリアの寿命管理 ＆ 2枚目の伸長（scale.y）アニメーション
+  for (let i = planeDangerClones.length - 1; i >= 0; i--) {
+    const item = planeDangerClones[i];
+    item.life--;
+
+    // 2枚目のメッシュのみ時間をかけて伸びる
+    if (item.type === "growing") {
+      if (item.life < 180){
+      const progress = (180 - item.life) / 180; // 0.0 → 1.0 に増加
+      item.mesh.scale.y = THREE.MathUtils.lerp(0.1, 1.5, progress); // Y軸（縦幅）を拡大
+    };};
+
+    if (item.life <= 0) {
+      scene.remove(item.mesh);
+      item.mesh.geometry.dispose();
+      planeDangerClones.splice(i, 1);
+    };
   };
 
-  //for (let i = planeDangerClones.length - 1; i >= 0; i--) {
-    
-    
- // };
-
   // タイマー管理
-  gunTime--;
-  if (gunTime === 0) {
-    gunReady = true;
-    gunTime = 300;
-  }
+  attackedInterval--;
+  if (attackedInterval === 0) {
+    attackedReady = true;
+    attackedInterval = 180;
+  };
 
-  if (gunReady === true) {
+  if (attackedReady === true) {
     spawnGunDanger();
     spawnPlaneDanger();
-    gunReady = false;
-  }
+    attackedReady = false;
+  };
 
-  // 4. カメラの追従
+  // 5. カメラの追従
   camera.lookAt(cube.position);
   camera.position.x = orbitRadiusCamera * Math.sin(currentAngle);
   camera.position.z = orbitRadiusCamera * Math.cos(currentAngle);
